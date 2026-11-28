@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { inMemoryTelemetryLogs } from "@/lib/telemetry/store";
 import { prisma } from "@/lib/db/prisma";
+import { forwardCheckoutTelemetryToGuardian } from "@/lib/flagsmith/guardian-telemetry";
 
 const TelemetryEventSchema = z.object({
   experimentFlag: z.string().min(1),
@@ -13,6 +14,7 @@ const TelemetryEventSchema = z.object({
     "checkout_started",
     "checkout_completed",
     "checkout_abandoned",
+    "checkout_failed",
   ]),
   variantKey: z.string().optional(),
   metricKey: z.string().optional(),
@@ -178,11 +180,20 @@ export async function POST(request: Request) {
       inMemoryTelemetryLogs.pop();
     }
 
+    // 3. Forward real checkout request/error telemetry to Flagsmith Guardian (server-side only)
+    const guardianForward = await forwardCheckoutTelemetryToGuardian({
+      eventType: event.eventType,
+      distinctUserId: event.distinctUserId,
+      idempotencyKey: event.idempotencyKey,
+      properties: event.properties,
+    });
+
     return NextResponse.json({
       success: true,
       eventId: record.id,
       recordedAt: record.timestamp,
       persisted: persistedToDb,
+      guardianForwarded: guardianForward.forwarded,
       mode: isDbConfigured ? "POSTGRESQL_PRODUCTION" : "SANDBOX MOCK MODE",
       message: `Telemetry ${event.eventType} recorded for '${event.experimentFlag}' on user '${event.distinctUserId}'.`,
     });

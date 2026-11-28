@@ -159,6 +159,63 @@ class FlagsmithMockStore {
         },
       ],
     });
+
+    this.flags.set("pulsepilot_checkout_rollout_v1", {
+      name: "pulsepilot_checkout_rollout_v1",
+      enabled: true,
+      type: "MULTIVARIATE",
+      value: "off",
+      multivariateOptions: [
+        { key: "on", trafficAllocation: 0, value: "on" },
+      ],
+    });
+
+    this.flags.set("exp_pulsepilot_judge_checkout_v1", {
+      name: "exp_pulsepilot_judge_checkout_v1",
+      enabled: true,
+      type: "MULTIVARIATE",
+      value: JSON.stringify({
+        layout: "multi_step",
+        title: "Multi-Step Checkout",
+        expressPayment: false,
+        steps: ["Shipping", "Billing", "Review"],
+      }),
+      multivariateOptions: [
+        {
+          key: "control",
+          trafficAllocation: 34,
+          value: JSON.stringify({
+            layout: "multi_step",
+            title: "Multi-Step Checkout",
+            expressPayment: false,
+            badge: "Standard Multi-Step",
+            steps: ["Shipping", "Billing", "Review"],
+          }),
+        },
+        {
+          key: "single_page",
+          trafficAllocation: 33,
+          value: JSON.stringify({
+            layout: "single_page",
+            title: "Single-Page Checkout",
+            expressPayment: true,
+            badge: "Streamlined 1-Page Layout",
+            coupon: "GROWTH20",
+          }),
+        },
+        {
+          key: "express",
+          trafficAllocation: 33,
+          value: JSON.stringify({
+            layout: "express",
+            title: "Express Checkout",
+            expressPayment: true,
+            badge: "1-Click Apple Pay & Google Pay",
+            expressBrand: "Apple Pay / GPay",
+          }),
+        },
+      ],
+    });
   }
 
   public getFlag(name: string): MockFeatureFlag | undefined {

@@ -246,6 +246,8 @@ export default function DemoStorePage() {
 
   // Mode: Distinguishes Live Flagsmith Edge from Sandbox Mock Mode
   const [evaluationSource, setEvaluationSource] = useState<string>("flagsmith_remote_api");
+  const [rolloutGatePassed, setRolloutGatePassed] = useState<boolean>(true);
+  const [experimentEvaluated, setExperimentEvaluated] = useState<boolean>(true);
 
   // Telemetry Tracking State
   const [exposureLogged, setExposureLogged] = useState(false);
@@ -338,6 +340,8 @@ export default function DemoStorePage() {
       if (data.source) {
         setEvaluationSource(data.source);
       }
+      setRolloutGatePassed(data.rolloutGatePassed !== false);
+      setExperimentEvaluated(data.experimentEvaluated !== false);
 
       if (Array.isArray(data.traits) && data.traits.length > 0) {
         setIdentityTraits(data.traits);
@@ -427,9 +431,9 @@ export default function DemoStorePage() {
     evaluateFlagsmith(distinctUserId);
   }, [distinctUserId, activeFlag]);
 
-  // 2. Record Exposure when entering Checkout
+  // 2. Record Exposure when entering Checkout (only if user passed rollout gate)
   useEffect(() => {
-    if (currentView === "CHECKOUT" && !exposureLogged) {
+    if (currentView === "CHECKOUT" && !exposureLogged && rolloutGatePassed && experimentEvaluated) {
       fetch("/api/telemetry/track", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -536,6 +540,18 @@ export default function DemoStorePage() {
       }
     } catch (err) {
       console.error("Order completion failed:", err);
+      fetch("/api/telemetry/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          experimentFlag: activeFlag,
+          distinctUserId,
+          eventType: "checkout_failed",
+          variantKey: evaluatedVariant.variantKey,
+          metricKey: "checkout_failed",
+          properties: { error: true, isSynthetic: false },
+        }),
+      }).catch(() => {});
     } finally {
       setIsSubmittingOrder(false);
     }

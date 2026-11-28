@@ -5,6 +5,11 @@ import {
   checkProductionEvaluationGuard,
   checkProductionRemoteFetchGuard,
 } from "@/lib/flagsmith/production-guards";
+import {
+  ROLLOUT_GATE_FLAG,
+  SAFE_CONTROL_FALLBACK_VALUE,
+  isRolloutGatePassed,
+} from "@/lib/flagsmith/guardian-telemetry";
 
 const getApiUrl = () =>
   (process.env.FLAGSMITH_API_URL || "https://api.flagsmith.com/api/v1").replace(/\/$/, "");
@@ -36,9 +41,44 @@ export async function GET(request: Request) {
 
       if (res.ok) {
         const data = await res.json();
-        const matched = Array.isArray(data.flags)
-          ? data.flags.find((f: any) => f.feature?.name === flag || f.name === flag)
-          : null;
+        const remoteFlags = Array.isArray(data.flags) ? data.flags : [];
+        const traits = Array.isArray(data.traits) ? data.traits : [];
+        const isBeta = evaluateBetaTesterSegment(traits);
+        const segments = isBeta ? ["Beta Testers"] : ["Standard Users"];
+
+        // 1a. Enforce dedicated rollout gate BEFORE evaluating experiment flag
+        const gateFlag = remoteFlags.find(
+          (f: any) => f.feature?.name === ROLLOUT_GATE_FLAG || f.name === ROLLOUT_GATE_FLAG
+        );
+        const gatePassed = isRolloutGatePassed(gateFlag);
+
+        if (!gatePassed && flag !== ROLLOUT_GATE_FLAG) {
+          let fallbackParsed: any = {};
+          try {
+            fallbackParsed = JSON.parse(SAFE_CONTROL_FALLBACK_VALUE);
+          } catch {
+            fallbackParsed = {};
+          }
+          return NextResponse.json({
+            flag,
+            identity,
+            enabled: false,
+            variantKey: "control",
+            value: SAFE_CONTROL_FALLBACK_VALUE,
+            parsedValue: fallbackParsed,
+            traits,
+            segments,
+            isBetaTester: isBeta,
+            rolloutGateFlag: ROLLOUT_GATE_FLAG,
+            rolloutGatePassed: false,
+            experimentEvaluated: false,
+            source: "flagsmith_remote_api",
+          });
+        }
+
+        const matched = remoteFlags.find(
+          (f: any) => f.feature?.name === flag || f.name === flag
+        );
 
         if (matched) {
           let parsedValue: any = matched.feature_state_value;
@@ -50,10 +90,6 @@ export async function GET(request: Request) {
             // Keep as string
           }
 
-          const traits = Array.isArray(data.traits) ? data.traits : [];
-          const isBeta = evaluateBetaTesterSegment(traits);
-          const segments = isBeta ? ["Beta Testers"] : ["Standard Users"];
-
           return NextResponse.json({
             flag,
             identity,
@@ -64,6 +100,9 @@ export async function GET(request: Request) {
             traits,
             segments,
             isBetaTester: isBeta,
+            rolloutGateFlag: ROLLOUT_GATE_FLAG,
+            rolloutGatePassed: gatePassed,
+            experimentEvaluated: true,
             source: "flagsmith_remote_api",
           });
         }
@@ -98,6 +137,29 @@ export async function GET(request: Request) {
   }
 
   // 2. Local Fallback with Deterministic MurmurHash3 (Development / Sandbox / Testing Only)
+  const gateMock = flagsmithMockStore.evaluateForIdentity(ROLLOUT_GATE_FLAG, identity);
+  const gatePassed = isRolloutGatePassed({
+    enabled: gateMock.enabled,
+    feature_state_value: gateMock.value,
+  });
+
+  if (!gatePassed && flag !== ROLLOUT_GATE_FLAG) {
+    return NextResponse.json({
+      flag,
+      identity,
+      enabled: false,
+      variantKey: "control",
+      value: SAFE_CONTROL_FALLBACK_VALUE,
+      traits: gateMock.traits,
+      segments: gateMock.segments,
+      isBetaTester: gateMock.segments.includes("Beta Testers"),
+      rolloutGateFlag: ROLLOUT_GATE_FLAG,
+      rolloutGatePassed: false,
+      experimentEvaluated: false,
+      source: "local_deterministic_fallback",
+    });
+  }
+
   const result = flagsmithMockStore.evaluateForIdentity(flag, identity);
 
   return NextResponse.json({
@@ -109,6 +171,9 @@ export async function GET(request: Request) {
     traits: result.traits,
     segments: result.segments,
     isBetaTester: result.segments.includes("Beta Testers"),
+    rolloutGateFlag: ROLLOUT_GATE_FLAG,
+    rolloutGatePassed: gatePassed,
+    experimentEvaluated: true,
     source: "local_deterministic_fallback",
   });
 }
